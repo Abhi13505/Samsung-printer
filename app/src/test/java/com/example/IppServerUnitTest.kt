@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.model.PaperSize
+import com.example.network.AirPrintMdnsResponder
 import com.example.network.IncomingIppPrintRequest
 import com.example.network.IppCodec
 import com.example.network.IppPrintExecutionResult
@@ -20,7 +21,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
 
 class IppServerUnitTest {
 
@@ -100,9 +104,10 @@ class IppServerUnitTest {
         )
         assertTrue(
             printerGroup.allStrings("document-format-supported").containsAll(
-                listOf("application/pdf", "image/pwg-raster", "image/jpeg", "image/png")
+                listOf("application/pdf", "image/urf", "image/pwg-raster", "image/jpeg", "image/png")
             )
         )
+        assertTrue(printerGroup.allStrings("urf-supported").contains("W8"))
         assertTrue(
             printerGroup.allStrings("media-supported").containsAll(
                 listOf("iso_a4_210x297mm", "na_letter_8.5x11in")
@@ -335,5 +340,109 @@ class IppServerUnitTest {
         assertEquals(1, pages)
         assertEquals(300, capturedDpi)
         assertArrayEquals(gray, decodedGray)
+    }
+
+    @Test
+    fun `airprint mdns responder answers iOS _universal subtype PTR query with PTR SRV TXT and A records`() {
+        val responder = AirPrintMdnsResponder()
+        val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 168.toByte(), 1, 50)) as Inet4Address
+        val config = AirPrintMdnsResponder.ServiceConfig(
+            instanceName = "Samsung SCX-3200",
+            printerModel = "Samsung SCX-3200",
+            port = 8631,
+            printerUuid = "12345678-1234-4123-8123-123456789abc",
+            ipv4Address = ipv4,
+            networkInterface = null
+        )
+
+        // Build an authentic iOS AirPrint mDNS PTR query for `_universal._sub._ipp._tcp.local.` with QU bit set
+        val queryOut = ByteArrayOutputStream()
+        queryOut.write(byteArrayOf(0x00, 0x00)) // txId
+        queryOut.write(byteArrayOf(0x00, 0x00)) // flags (query)
+        queryOut.write(byteArrayOf(0x00, 0x01)) // qdCount = 1
+        queryOut.write(byteArrayOf(0x00, 0x00, 0x00, 0x00, 0x00, 0x00)) // an, ns, ar = 0
+        queryOut.write(responder.encodeDnsName(AirPrintMdnsResponder.AIRPRINT_SUBTYPE_LABELS))
+        queryOut.write(byteArrayOf(0x00, AirPrintMdnsResponder.TYPE_PTR.toByte())) // QTYPE = PTR
+        queryOut.write(byteArrayOf(0x80.toByte(), 0x01)) // QCLASS = IN | QU
+        val rawQuery = queryOut.toByteArray()
+
+        val parsed = responder.parseDnsQuery(rawQuery)
+        assertNotNull(parsed)
+        assertTrue(parsed!!.isQuery)
+        assertEquals(1, parsed.questions.size)
+        assertEquals("_universal._sub._ipp._tcp.local", parsed.questions[0].normalizedName)
+        assertTrue(parsed.questions[0].unicastRequested)
+
+        val response = responder.buildResponseForQuery(config, parsed, legacyUnicast = false)
+        assertNotNull(response)
+        val bytes = response!!
+
+        // Verify RFC 6762 DNS response header: QR=1, AA=1 (0x8400), ANCOUNT=2, ARCOUNT=3 (SRV+TXT+A)
+        val flags = ((bytes[2].toInt() and 0xFF) shl 8) or (bytes[3].toInt() and 0xFF)
+        val anCount = ((bytes[6].toInt() and 0xFF) shl 8) or (bytes[7].toInt() and 0xFF)
+        val arCount = ((bytes[10].toInt() and 0xFF) shl 8) or (bytes[11].toInt() and 0xFF)
+        assertEquals(0x8400, flags)
+        assertEquals(2, anCount)
+        assertEquals(3, arCount)
+
+        // Verify mandatory AirPrint TXT records are encoded inside the DNS packet
+        val asciiPayload = String(bytes, Charsets.ISO_8859_1)
+        assertTrue(asciiPayload.contains("txtvers=1"))
+        assertTrue(asciiPayload.contains("rp=ipp/print"))
+        assertTrue(asciiPayload.contains("image/urf"))
+        assertTrue(asciiPayload.contains("URF=V1.4,W8"))
+        assertTrue(asciiPayload.contains("UUID=12345678-1234-4123-8123-123456789abc"))
+    }
+
+    @Test
+    fun `pwg raster decoder also decodes Apple UNIRAST image_urf streams including 0x80 white fill`() {
+        val w = 8
+        val h = 2
+        val out = ByteArrayOutputStream()
+        // 12-byte UNIRAST file header: "UNIRAST\0" + 1 page (BE)
+        out.write("UNIRAST".toByteArray(Charsets.US_ASCII))
+        out.write(0)
+        out.write(byteArrayOf(0, 0, 0, 1))
+        // 32-byte URF page header: 8bpp, colorSpace 0 (W8), width=8, height=2, dpi=600
+        val hdr = ByteArray(32)
+        hdr[0] = 8 // 8 bpp
+        hdr[1] = 0 // W8 grayscale
+        hdr[15] = w.toByte()
+        hdr[19] = h.toByte()
+        hdr[22] = (600 ushr 8).toByte()
+        hdr[23] = (600 and 0xFF).toByte()
+        out.write(hdr)
+
+        // Row 0: repeat 0 (1 line), repeat 2x gray=0x20 (ctrl=1, val=0x20), then 0x80 = fill remaining 6 pixels white (0xFF)
+        out.write(0)
+        out.write(1)
+        out.write(0x20)
+        out.write(0x80)
+        // Row 1: repeat 0 (1 line), 0x80 = whole line white (0xFF)
+        out.write(0)
+        out.write(0x80)
+
+        val decoded = ByteArray(w * h)
+        var dpi = 0
+        val pages = PwgRasterDecoder.decodeStream(
+            rawInput = ByteArrayInputStream(out.toByteArray()),
+            maxBandHeight = 4,
+            onBand = { _, header, bandY, bandH, argb ->
+                dpi = header.xDpi
+                for (r in 0 until bandH) {
+                    for (x in 0 until w) {
+                        decoded[(bandY + r) * w + x] = (argb[r * w + x] and 0xFF).toByte()
+                    }
+                }
+            }
+        )
+
+        assertEquals(1, pages)
+        assertEquals(600, dpi)
+        assertEquals(0x20.toByte(), decoded[0])
+        assertEquals(0x20.toByte(), decoded[1])
+        for (i in 2 until w * h) {
+            assertEquals(0xFF.toByte(), decoded[i])
+        }
     }
 }

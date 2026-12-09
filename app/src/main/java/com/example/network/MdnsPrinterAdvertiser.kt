@@ -6,9 +6,14 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 
 /**
- * Advertises the embedded IPP server on the local Wi-Fi network via Android [NsdManager]
- * using `_ipp._tcp.` and the Apple AirPrint `_universal._sub._ipp._tcp.` subtype so
- * Android Print, Mopria, Apple AirPrint, macOS, Linux, and Windows auto-discover it.
+ * Advertises the embedded IPP server on the local Wi-Fi network for Apple AirPrint
+ * (`_universal._sub._ipp._tcp.local.`), Mopria, Android Print, macOS, Linux, and Windows.
+ *
+ * Uses [AirPrintMdnsResponder] directly on UDP `224.0.0.251:5353` bound to the active Wi-Fi
+ * interface so 4-label AirPrint subtype PTR queries (`_universal._sub._ipp._tcp.local.`)
+ * are answered reliably across all Android versions (including Android < 15 where platform
+ * [NsdManager] rejects subtype service types). Falls back to [NsdManager] if multicast
+ * socket binding is unavailable.
  */
 class MdnsPrinterAdvertiser(context: Context) {
 
@@ -21,6 +26,7 @@ class MdnsPrinterAdvertiser(context: Context) {
     private val nsdManager: NsdManager? =
         context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
 
+    private val airPrintResponder = AirPrintMdnsResponder()
     private var primaryListener: NsdManager.RegistrationListener? = null
     private var subtypeListener: NsdManager.RegistrationListener? = null
 
@@ -33,13 +39,64 @@ class MdnsPrinterAdvertiser(context: Context) {
         onRegistrationChanged: (registered: Boolean, resolvedName: String?) -> Unit
     ) {
         unregister()
+
+        val cleanName = serviceName.trim().take(60).ifBlank { "Samsung SCX-3200" }
+        val cleanModel = printerModel.trim().take(60).ifBlank { "Samsung SCX-3200" }
+
+        // Primary path: direct RFC 6762/6763 AirPrint mDNS responder on Wi-Fi multicast 224.0.0.251:5353
+        val wifiBinding = AlwaysReadyServerState.resolveLocalWifiInterface()
+        if (wifiBinding != null) {
+            val (iface, ipv4) = wifiBinding
+            val config = AirPrintMdnsResponder.ServiceConfig(
+                instanceName = cleanName,
+                printerModel = cleanModel,
+                port = port,
+                printerUuid = printerUuid,
+                ipv4Address = ipv4,
+                networkInterface = iface
+            )
+            if (airPrintResponder.start(config)) {
+                onRegistrationChanged(true, config.cleanInstance)
+                return
+            }
+        }
+
+        // Fallback path: Android platform NsdManager
+        registerViaNsdManager(
+            cleanName = cleanName,
+            cleanModel = cleanModel,
+            port = port,
+            printerUuid = printerUuid,
+            onRegistrationChanged = onRegistrationChanged
+        )
+    }
+
+    @Synchronized
+    fun unregister() {
+        airPrintResponder.stop()
+        val manager = nsdManager ?: return
+        primaryListener?.let { listener ->
+            runCatching { manager.unregisterService(listener) }
+        }
+        subtypeListener?.let { listener ->
+            runCatching { manager.unregisterService(listener) }
+        }
+        primaryListener = null
+        subtypeListener = null
+    }
+
+    private fun registerViaNsdManager(
+        cleanName: String,
+        cleanModel: String,
+        port: Int,
+        printerUuid: String,
+        onRegistrationChanged: (registered: Boolean, resolvedName: String?) -> Unit
+    ) {
         val manager = nsdManager ?: run {
             onRegistrationChanged(false, null)
             return
         }
 
-        val cleanName = serviceName.take(60).ifBlank { "Samsung SCX-3200" }
-        val cleanModel = printerModel.take(60).ifBlank { "Samsung SCX-3200" }
         val primaryInfo = buildServiceInfo(
             serviceName = cleanName,
             serviceType = SERVICE_TYPE_IPP,
@@ -74,7 +131,6 @@ class MdnsPrinterAdvertiser(context: Context) {
             return
         }
 
-        // On Android < 15 (before NsdServiceInfo.setSubtypes), attempt companion AirPrint subtype registration
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             val subtypeInfo = buildServiceInfo(
                 serviceName = cleanName,
@@ -95,19 +151,6 @@ class MdnsPrinterAdvertiser(context: Context) {
                 subtypeListener = sub
             }
         }
-    }
-
-    @Synchronized
-    fun unregister() {
-        val manager = nsdManager ?: return
-        primaryListener?.let { listener ->
-            runCatching { manager.unregisterService(listener) }
-        }
-        subtypeListener?.let { listener ->
-            runCatching { manager.unregisterService(listener) }
-        }
-        primaryListener = null
-        subtypeListener = null
     }
 
     private fun buildServiceInfo(
@@ -132,10 +175,13 @@ class MdnsPrinterAdvertiser(context: Context) {
             setAttribute("rp", "ipp/print")
             setAttribute("ty", printerModel)
             setAttribute("product", "($printerModel)")
-            setAttribute("pdl", "application/pdf,image/pwg-raster,image/jpeg,image/png")
+            setAttribute("pdl", "application/pdf,image/urf,image/pwg-raster,image/jpeg,image/png")
+            setAttribute("URF", "V1.4,W8,SRGB24,CP1,RS300-600,DM1")
             setAttribute("Color", "F")
             setAttribute("Duplex", "F")
-            setAttribute("URF", "W8,SRGB24,CP1,RS300-600")
+            setAttribute("PaperMax", "legal-A4")
+            setAttribute("kind", "document,photo")
+            setAttribute("air", "none")
             setAttribute("note", "USB OTG Wi-Fi Print Bridge")
             setAttribute("priority", "1")
             setAttribute("UUID", printerUuid.removePrefix("urn:uuid:"))

@@ -59,19 +59,31 @@ object AlwaysReadyServerState {
      * Resolves the phone's best local LAN IPv4 address, preferring active Wi-Fi interfaces.
      */
     fun resolveLocalIpv4Address(): String? {
+        return resolveLocalWifiInterface()?.second?.hostAddress
+    }
+
+    /**
+     * Resolves the active local LAN [NetworkInterface] and its IPv4 [Inet4Address],
+     * strongly preferring `wlan*`/`wifi*`/`eth*` over cellular (`rmnet*`/`ccmni*`) or VPN (`tun*`) links.
+     */
+    fun resolveLocalWifiInterface(): Pair<NetworkInterface, Inet4Address>? {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            var fallback: String? = null
+            var fallback: Pair<NetworkInterface, Inet4Address>? = null
             for (iface in interfaces) {
                 if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
                 val name = iface.name.lowercase()
+                if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("rmnet") || name.startsWith("ccmni")) {
+                    continue
+                }
                 for (addr in iface.inetAddresses.toList()) {
                     if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
-                        val host = addr.hostAddress ?: continue
-                        if (name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("eth")) {
-                            return@runCatching host
+                        if (name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("eth") || name.startsWith("ap")) {
+                            return@runCatching iface to addr
                         }
-                        if (fallback == null) fallback = host
+                        if (fallback == null) {
+                            fallback = iface to addr
+                        }
                     }
                 }
             }

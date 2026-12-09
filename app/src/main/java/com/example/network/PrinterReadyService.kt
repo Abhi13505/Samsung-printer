@@ -440,7 +440,9 @@ class PrinterReadyService : Service() {
 
     private fun handleNetworkIpCheck() {
         val newIp = AlwaysReadyServerState.resolveLocalIpv4Address()
-        if (newIp != null && newIp != lastKnownIp) {
+        val needsRegister = newIp != null &&
+            (newIp != lastKnownIp || !AlwaysReadyServerState.status.value.mdnsRegistered)
+        if (needsRegister) {
             lastKnownIp = newIp
             AlwaysReadyServerState.update { it.copy(localIpAddress = newIp) }
             val port = ippServer?.boundPort ?: 0
@@ -534,7 +536,7 @@ class PrinterReadyService : Service() {
               <h2>${st.advertisedName}</h2>
               <p><strong>Status:</strong> $stateLabel</p>
               <p><strong>IPP URL:</strong> <code>${st.ippEndpointUrl ?: "Waiting for Wi-Fi IP"}</code></p>
-              <p><strong>Supported Formats:</strong> application/pdf, image/pwg-raster, image/jpeg, image/png</p>
+              <p><strong>Supported Formats:</strong> application/pdf, image/urf, image/pwg-raster, image/jpeg, image/png</p>
             </body>
             </html>
         """.trimIndent()

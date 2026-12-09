@@ -85,6 +85,7 @@ class IppRequestHandler(
     companion object {
         val SUPPORTED_DOCUMENT_FORMATS = listOf(
             "application/pdf",
+            "image/urf",
             "image/pwg-raster",
             "image/jpeg",
             "image/png",
@@ -203,6 +204,12 @@ class IppRequestHandler(
                     "pwg-raster-document-resolution-supported",
                     listOf(300 to 300, 600 to 600)
                 )
+                keywords(
+                    "urf-supported",
+                    listOf("V1.4", "W8", "SRGB24", "CP1", "RS300-600", "DM1")
+                )
+                keywords("printer-kind", listOf("document", "photo"))
+                keywords("ipp-features-supported", listOf("airprint-1.7"))
             }
         }
     }

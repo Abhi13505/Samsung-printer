@@ -106,7 +106,7 @@ class NetworkPrintPipeline(
                     printerUri = printerUri,
                     printerUuid = printerUuidProvider(),
                     ippPrinterState = IppCodec.PRINTER_STATE_STOPPED,
-                    stateReasons = listOf("shutdown"),
+                    stateReasons = listOf("offline-report"),
                     acceptingJobs = false
                 )
             }
@@ -161,7 +161,7 @@ class NetworkPrintPipeline(
                         ditherMode = defaults.ditherMode
                     ) { pages -> pagesPrinted = pages }
 
-                    "image/pwg-raster" -> streamPwgRasterFile(
+                    "image/pwg-raster", "image/urf" -> streamPwgRasterFile(
                         file = request.documentFile,
                         jobTitle = request.jobName,
                         settings = settings,
@@ -609,6 +609,18 @@ class NetworkPrintPipeline(
             ) {
                 return "image/pwg-raster"
             }
+            if (read >= 8 &&
+                magic[0] == 'U'.code.toByte() &&
+                magic[1] == 'N'.code.toByte() &&
+                magic[2] == 'I'.code.toByte() &&
+                magic[3] == 'R'.code.toByte() &&
+                magic[4] == 'A'.code.toByte() &&
+                magic[5] == 'S'.code.toByte() &&
+                magic[6] == 'T'.code.toByte() &&
+                magic[7] == 0.toByte()
+            ) {
+                return "image/urf"
+            }
             if ((magic[0].toInt() and 0xFF) == 0xFF && (magic[1].toInt() and 0xFF) == 0xD8) {
                 return "image/jpeg"
             }
@@ -626,6 +638,7 @@ class NetworkPrintPipeline(
     private fun resolveDocTypeLabel(mime: String): String {
         return when (mime.lowercase()) {
             "application/pdf" -> DocumentType.PDF.displayLabel
+            "image/urf" -> "Apple URF"
             "image/pwg-raster" -> "PWG Raster"
             "image/jpeg", "image/png" -> DocumentType.PHOTO.displayLabel
             else -> "Network"

@@ -15,7 +15,10 @@ import java.io.InputStream
 object PwgRasterDecoder {
 
     private val SYNC_RAS2 = byteArrayOf('R'.code.toByte(), 'a'.code.toByte(), 'S'.code.toByte(), '2'.code.toByte())
+    private val SYNC_UNIRAST_PREFIX = byteArrayOf('U'.code.toByte(), 'N'.code.toByte(), 'I'.code.toByte(), 'R'.code.toByte())
+    private val SYNC_UNIRAST_SUFFIX = byteArrayOf('A'.code.toByte(), 'S'.code.toByte(), 'T'.code.toByte(), 0)
     const val PAGE_HEADER_SIZE = 1796
+    const val URF_PAGE_HEADER_SIZE = 32
 
     // PWG ColorSpace constants (PWG 5102.4 Table 6)
     const val COLOR_SPACE_RGB = 1
@@ -57,8 +60,16 @@ object PwgRasterDecoder {
         val input = if (rawInput is BufferedInputStream) rawInput else BufferedInputStream(rawInput, 16 * 1024)
         val magic = ByteArray(4)
         readFully(input, magic, 4)
+        if (magic.contentEquals(SYNC_UNIRAST_PREFIX)) {
+            val suffix = ByteArray(4)
+            readFully(input, suffix, 4)
+            if (!suffix.contentEquals(SYNC_UNIRAST_SUFFIX)) {
+                throw IllegalArgumentException("Invalid Apple URF magic header (expected UNIRAST\\0)")
+            }
+            return decodeUrfStream(input, maxBandHeight, onPageStart, onBand, onPageEnd)
+        }
         if (!magic.contentEquals(SYNC_RAS2)) {
-            throw IllegalArgumentException("Invalid PWG Raster magic header (expected RaS2)")
+            throw IllegalArgumentException("Invalid raster magic header (expected RaS2 or UNIRAST)")
         }
 
         val headerBuf = ByteArray(PAGE_HEADER_SIZE)
@@ -137,18 +148,108 @@ object PwgRasterDecoder {
         )
     }
 
+    private fun decodeUrfStream(
+        input: BufferedInputStream,
+        maxBandHeight: Int,
+        onPageStart: (pageIndex: Int, header: PwgPageHeader) -> Unit,
+        onBand: (pageIndex: Int, header: PwgPageHeader, bandY: Int, bandHeight: Int, argbPixels: IntArray) -> Unit,
+        onPageEnd: (pageIndex: Int, header: PwgPageHeader) -> Unit
+    ): Int {
+        // Skip 4-byte page count header (0 means streamed until EOF)
+        val countBuf = ByteArray(4)
+        readFully(input, countBuf, 4)
+        val declaredPages = readUint32BE(countBuf, 0)
+
+        val headerBuf = ByteArray(URF_PAGE_HEADER_SIZE)
+        var pageIndex = 0
+        while (declaredPages == 0 || pageIndex < declaredPages) {
+            val firstByte = input.read()
+            if (firstByte == -1) break
+            headerBuf[0] = firstByte.toByte()
+            readFully(input, headerBuf, URF_PAGE_HEADER_SIZE - 1, offset = 1)
+
+            val bpp = (headerBuf[0].toInt() and 0xFF).coerceAtLeast(1)
+            val urfColorSpace = headerBuf[1].toInt() and 0xFF
+            val widthPx = readUint32BE(headerBuf, 12)
+            val heightPx = readUint32BE(headerBuf, 16)
+            val dpi = readUint32BE(headerBuf, 20).coerceAtLeast(72)
+            val bytesPerLine = if (bpp == 1) (widthPx + 7) / 8 else widthPx * (bpp / 8).coerceAtLeast(1)
+            val mappedColorSpace = when (urfColorSpace) {
+                0, 6 -> COLOR_SPACE_SGRAY
+                else -> COLOR_SPACE_SRGB
+            }
+            val header = PwgPageHeader(
+                widthPx = widthPx,
+                heightPx = heightPx,
+                bitsPerColor = if (bpp == 1) 1 else 8,
+                bitsPerPixel = bpp,
+                bytesPerLine = bytesPerLine,
+                colorSpace = mappedColorSpace,
+                xDpi = dpi,
+                yDpi = dpi
+            )
+
+            require(header.widthPx in 1..20_000 && header.heightPx in 1..30_000) {
+                "Unsupported URF page dimensions: ${header.widthPx}x${header.heightPx}"
+            }
+
+            onPageStart(pageIndex, header)
+
+            val bandPixels = IntArray(header.widthPx * maxBandHeight)
+            val lineBuf = ByteArray(header.bytesPerLine)
+            val lineArgb = IntArray(header.widthPx)
+
+            var y = 0
+            var bandStartY = 0
+            var rowsInBand = 0
+
+            while (y < header.heightPx) {
+                val repeatByte = input.read()
+                if (repeatByte == -1) throw EOFException("Unexpected EOF reading URF line repeat")
+                val lineRepeats = (repeatByte and 0xFF) + 1
+
+                decodePackBitsLine(
+                    input = input,
+                    dest = lineBuf,
+                    bytesPerLine = header.bytesPerLine,
+                    bitsPerPixel = header.bitsPerPixel,
+                    isUrf = true
+                )
+                convertLineToArgb(lineBuf, header, lineArgb)
+
+                val actualRepeats = minOf(lineRepeats, header.heightPx - y)
+                for (r in 0 until actualRepeats) {
+                    System.arraycopy(lineArgb, 0, bandPixels, rowsInBand * header.widthPx, header.widthPx)
+                    rowsInBand++
+                    y++
+                    if (rowsInBand == maxBandHeight || y == header.heightPx) {
+                        onBand(pageIndex, header, bandStartY, rowsInBand, bandPixels)
+                        bandStartY = y
+                        rowsInBand = 0
+                    }
+                }
+            }
+
+            onPageEnd(pageIndex, header)
+            pageIndex++
+        }
+        return pageIndex
+    }
+
     /**
-     * Decodes a single PWG PackBits-compressed raster scanline.
-     * Per PWG 5102.4 §4.3:
+     * Decodes a single PWG / Apple URF PackBits-compressed raster scanline.
      * - count 0..127 => repeat the next pixel-unit (count + 1) times
-     * - count 128..255 => copy (257 - count) literal pixel-units verbatim
-     * where pixel-unit size is 1 byte for <=8 bpp, or (bitsPerPixel / 8) bytes for >=16 bpp.
+     * - count 128 (`0x80`):
+     *   - in Apple URF (`isUrf = true`): fill the remainder of the scanline with white (`0xFF`)
+     *   - in PWG 5102.4 (`isUrf = false`): copy 129 literal pixel-units
+     * - count 129..255 => copy (257 - count) literal pixel-units verbatim
      */
     private fun decodePackBitsLine(
         input: InputStream,
         dest: ByteArray,
         bytesPerLine: Int,
-        bitsPerPixel: Int
+        bitsPerPixel: Int,
+        isUrf: Boolean = false
     ) {
         val unitBytes = if (bitsPerPixel >= 16) (bitsPerPixel / 8).coerceAtLeast(1) else 1
         val unitBuf = ByteArray(unitBytes)
@@ -156,8 +257,11 @@ object PwgRasterDecoder {
 
         while (pos < bytesPerLine) {
             val ctrl = input.read()
-            if (ctrl == -1) throw EOFException("Unexpected EOF inside PWG PackBits scanline")
-            if (ctrl <= 127) {
+            if (ctrl == -1) throw EOFException("Unexpected EOF inside raster PackBits scanline")
+            if (isUrf && ctrl == 0x80) {
+                dest.fill(0xFF.toByte(), pos, bytesPerLine)
+                return
+            } else if (ctrl <= 127) {
                 val repeatCount = ctrl + 1
                 readFully(input, unitBuf, unitBytes)
                 repeat(repeatCount) {
@@ -177,7 +281,7 @@ object PwgRasterDecoder {
                 }
                 val extra = literalBytes - toRead
                 repeat(extra) {
-                    if (input.read() == -1) throw EOFException("Unexpected EOF skipping PWG tail")
+                    if (input.read() == -1) throw EOFException("Unexpected EOF skipping raster tail")
                 }
             }
         }
