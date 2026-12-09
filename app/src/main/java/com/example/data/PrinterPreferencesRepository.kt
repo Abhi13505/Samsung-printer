@@ -21,7 +21,9 @@ import com.example.model.PrintQuality
 import com.example.model.QpdlDialect
 import com.example.model.ScaleMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private val Context.printerPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "scx_printer_prefs"
@@ -35,6 +37,12 @@ data class StoredPrinterDefaults(
     val ditherMode: DitherMode = DitherMode.HALFTONE_PHOTO,
     val dialect: QpdlDialect = QpdlDialect.SCX3200_SPLIX_0X11,
     val photoLayout: PhotoLayoutOptions = PhotoLayoutOptions()
+)
+
+data class AlwaysReadyPrefs(
+    val enabled: Boolean = false,
+    val usbPermissionGranted: Boolean = false,
+    val printerUuid: String = ""
 )
 
 class PrinterPreferencesRepository(private val context: Context) {
@@ -54,6 +62,9 @@ class PrinterPreferencesRepository(private val context: Context) {
         val PHOTO_CUT_GUIDE = stringPreferencesKey("photo_cut_guide")
         val PHOTO_REPEAT = booleanPreferencesKey("photo_repeat_single")
         val PHOTO_AUTO_ROTATE = booleanPreferencesKey("photo_auto_rotate")
+        val ALWAYS_READY_ENABLED = booleanPreferencesKey("always_ready_enabled")
+        val ALWAYS_READY_USB_GRANTED = booleanPreferencesKey("always_ready_usb_granted")
+        val PRINTER_UUID = stringPreferencesKey("ipp_printer_uuid")
     }
 
     val defaultsFlow: Flow<StoredPrinterDefaults> = context.printerPrefsDataStore.data.map { prefs ->
@@ -89,6 +100,14 @@ class PrinterPreferencesRepository(private val context: Context) {
         )
     }
 
+    val alwaysReadyPrefsFlow: Flow<AlwaysReadyPrefs> = context.printerPrefsDataStore.data.map { prefs ->
+        AlwaysReadyPrefs(
+            enabled = prefs[Keys.ALWAYS_READY_ENABLED] ?: false,
+            usbPermissionGranted = prefs[Keys.ALWAYS_READY_USB_GRANTED] ?: false,
+            printerUuid = prefs[Keys.PRINTER_UUID] ?: ""
+        )
+    }
+
     suspend fun saveDefaults(
         paperSize: PaperSize,
         orientation: PrintOrientation,
@@ -114,5 +133,29 @@ class PrinterPreferencesRepository(private val context: Context) {
             prefs[Keys.PHOTO_REPEAT] = photoLayout.repeatSinglePhoto
             prefs[Keys.PHOTO_AUTO_ROTATE] = photoLayout.autoRotateToCell
         }
+    }
+
+    suspend fun setAlwaysReadyEnabled(enabled: Boolean) {
+        context.printerPrefsDataStore.edit { prefs ->
+            prefs[Keys.ALWAYS_READY_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setUsbPermissionGranted(granted: Boolean) {
+        context.printerPrefsDataStore.edit { prefs ->
+            prefs[Keys.ALWAYS_READY_USB_GRANTED] = granted
+        }
+    }
+
+    suspend fun getOrCreatePrinterUuid(): String {
+        val existing = context.printerPrefsDataStore.data.first()[Keys.PRINTER_UUID]
+        if (!existing.isNullOrBlank()) return existing
+        val generated = UUID.randomUUID().toString()
+        context.printerPrefsDataStore.edit { prefs ->
+            if (prefs[Keys.PRINTER_UUID].isNullOrBlank()) {
+                prefs[Keys.PRINTER_UUID] = generated
+            }
+        }
+        return context.printerPrefsDataStore.data.first()[Keys.PRINTER_UUID] ?: generated
     }
 }

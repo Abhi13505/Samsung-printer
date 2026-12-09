@@ -22,4 +22,14 @@
     <string name="empty_canvas_subtitle">Pick one or more photos, or open a PDF document to preview monochrome laser output before printing over USB OTG.</string>
     <string name="empty_history_title">No Print Jobs Yet</string>
     <string name="empty_history_subtitle">Completed, cancelled, and diagnostic test page runs appear here with transfer metrics.</string>
+    <string name="always_ready_title">Always ready to print</string>
+    <string name="always_ready_subtitle">Background Wi-Fi IPP server for phones, laptops &amp; AirPrint</string>
+    <string name="battery_dialog_title">Keep Print Server Alive</string>
+    <string name="battery_dialog_message">Android stops background network services to save battery. Allowing unrestricted battery usage ensures this phone stays reachable as a Wi-Fi printer whenever another device prints.</string>
+    <string name="battery_dialog_confirm">Allow Unrestricted</string>
+    <string name="battery_dialog_skip">Continue Anyway</string>
+    <string name="notif_channel_always_ready_name">Always-Ready Print Server</string>
+    <string name="notif_channel_always_ready_desc">Persistent status for the background Wi-Fi IPP printer bridge</string>
+    <string name="notif_channel_alerts_name">Printer Connection Alerts</string>
+    <string name="notif_channel_alerts_desc">Alerts when USB permission is revoked or printer reconnect is needed</string>
 </resources>

@@ -45,6 +45,12 @@ class UsbPrinterManager(private val context: Context) {
         private const val BULK_RETRY_DELAY_MS = 500L
 
         /**
+         * Process-wide mutex ensuring manual Print Studio, System PrintService,
+         * and Always-Ready IPP server never interleave USB bulk transfers.
+         */
+        private val sharedTransferMutex = Mutex()
+
+        /**
          * USB Device Class Definition for Printing Devices v1.1 §4.2.1:
          * GET_DEVICE_ID expects the interface number in the high byte and
          * the alternate setting in the low byte of wIndex.
@@ -58,7 +64,7 @@ class UsbPrinterManager(private val context: Context) {
     private val usbManager: UsbManager? =
         appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
 
-    private val transferMutex = Mutex()
+    private val transferMutex: Mutex get() = sharedTransferMutex
     private val _status = MutableStateFlow<UsbPrinterStatus>(UsbPrinterStatus.Disconnected)
     val status: StateFlow<UsbPrinterStatus> = _status.asStateFlow()
 

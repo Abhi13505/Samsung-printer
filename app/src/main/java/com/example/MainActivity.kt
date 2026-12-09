@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.network.PrinterReadyService
 import com.example.ui.components.HardwareStatusHeader
 import com.example.ui.screens.PrintStudioScreen
 import com.example.ui.screens.PrinterHistoryScreen
@@ -71,6 +72,8 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: PrintStudioViewModel by viewModels()
 
+    private var openPrinterTabRequested by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -78,7 +81,11 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             SCXPrintTheme {
-                ScxPrintRoot(viewModel = viewModel)
+                ScxPrintRoot(
+                    viewModel = viewModel,
+                    openPrinterTabRequested = openPrinterTabRequested,
+                    onConsumeOpenPrinterTab = { openPrinterTabRequested = false }
+                )
             }
         }
     }
@@ -91,6 +98,13 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(PrinterReadyService.EXTRA_OPEN_PRINTER_TAB, false)) {
+            openPrinterTabRequested = true
+        }
+        if (intent.getBooleanExtra(PrinterReadyService.EXTRA_REQUEST_USB_PERMISSION, false)) {
+            viewModel.refreshUsb()
+            viewModel.requestUsbPermission()
+        }
         when (intent.action) {
             UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                 viewModel.refreshUsb()
@@ -127,13 +141,26 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ScxPrintRoot(viewModel: PrintStudioViewModel) {
+private fun ScxPrintRoot(
+    viewModel: PrintStudioViewModel,
+    openPrinterTabRequested: Boolean,
+    onConsumeOpenPrinterTab: () -> Unit
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val usbStatus by viewModel.usbStatus.collectAsStateWithLifecycle()
     val history by viewModel.printHistory.collectAsStateWithLifecycle()
+    val alwaysReadyEnabled by viewModel.alwaysReadyEnabled.collectAsStateWithLifecycle()
+    val alwaysReadyStatus by viewModel.alwaysReadyStatus.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(StudioTab.STUDIO) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(openPrinterTabRequested) {
+        if (openPrinterTabRequested) {
+            currentTab = StudioTab.PRINTER_HISTORY
+            onConsumeOpenPrinterTab()
+        }
+    }
 
     // Zero-permission Android Photo Picker (1 or multiple photos)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -340,6 +367,10 @@ private fun ScxPrintRoot(viewModel: PrintStudioViewModel) {
                                 PrinterHistoryScreen(
                                     usbStatus = usbStatus,
                                     history = history,
+                                    alwaysReadyEnabled = alwaysReadyEnabled,
+                                    alwaysReadyStatus = alwaysReadyStatus,
+                                    onSetAlwaysReadyEnabled = viewModel::setAlwaysReadyEnabled,
+                                    onShowMessage = viewModel::showUserMessage,
                                     onRefreshUsb = viewModel::refreshUsb,
                                     onRequestPermission = viewModel::requestUsbPermission,
                                     onSoftReset = viewModel::sendSoftReset,

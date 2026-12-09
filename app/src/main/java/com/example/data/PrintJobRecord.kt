@@ -9,6 +9,12 @@ enum class PrintJobStatus(val label: String) {
     CANCELLED("Cancelled")
 }
 
+enum class PrintJobSource(val label: String) {
+    LOCAL("Studio"),
+    SYSTEM("System"),
+    NETWORK_IPP("Wi-Fi IPP")
+}
+
 @Entity(tableName = "print_jobs")
 data class PrintJobRecord(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -22,5 +28,7 @@ data class PrintJobRecord(
     val durationMs: Long,
     val status: String,
     val errorMessage: String? = null,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    val sourceOrigin: String = PrintJobSource.LOCAL.name,
+    val clientIp: String? = null
 )

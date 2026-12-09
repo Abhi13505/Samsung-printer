@@ -31,6 +31,9 @@ import com.example.model.UsbPrinterStatus
 import com.example.printer.Algo0x11Encoder
 import com.example.printer.SplQpdlEncoder
 import com.example.printer.UsbPrinterManager
+import com.example.network.AlwaysReadyServerState
+import com.example.network.AlwaysReadyStatus
+import com.example.network.PrinterReadyService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -66,6 +70,14 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val prefsRepository = PrinterPreferencesRepository(appContext)
 
     val usbStatus: StateFlow<UsbPrinterStatus> = usbPrinterManager.status
+    val alwaysReadyStatus: StateFlow<AlwaysReadyStatus> = AlwaysReadyServerState.status
+    val alwaysReadyEnabled: StateFlow<Boolean> = prefsRepository.alwaysReadyPrefsFlow
+        .map { it.enabled }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = false
+        )
     val printHistory: StateFlow<List<PrintJobRecord>> = historyRepository.allJobs
         .stateIn(
             scope = viewModelScope,
@@ -96,6 +108,17 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                     adjustments = state.adjustments.copy(ditherMode = defaults.ditherMode)
                 )
             }
+            val arPrefs = prefsRepository.alwaysReadyPrefsFlow.first()
+            if (arPrefs.enabled && !AlwaysReadyServerState.status.value.isRunning) {
+                runCatching { PrinterReadyService.start(appContext) }
+            }
+        }
+        viewModelScope.launch {
+            usbPrinterManager.status.collect { status ->
+                if (status is UsbPrinterStatus.Connected) {
+                    prefsRepository.setUsbPermissionGranted(true)
+                }
+            }
         }
     }
 
@@ -110,6 +133,32 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
 
     fun requestUsbPermission() {
         usbPrinterManager.requestUsbPermission()
+    }
+
+    fun setAlwaysReadyEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setAlwaysReadyEnabled(enabled)
+            if (enabled) {
+                usbPrinterManager.refreshDevices()
+                if (usbStatus.value is UsbPrinterStatus.PermissionRequired) {
+                    usbPrinterManager.requestUsbPermission()
+                }
+                runCatching {
+                    PrinterReadyService.start(appContext)
+                    postMessage("Always-Ready Wi-Fi IPP print server started")
+                }.onFailure { err ->
+                    prefsRepository.setAlwaysReadyEnabled(false)
+                    postMessage(err.message ?: "Unable to start background print server")
+                }
+            } else {
+                PrinterReadyService.stop(appContext)
+                postMessage("Always-Ready Wi-Fi IPP print server stopped")
+            }
+        }
+    }
+
+    fun showUserMessage(message: String) {
+        postMessage(message)
     }
 
     fun sendSoftReset() {

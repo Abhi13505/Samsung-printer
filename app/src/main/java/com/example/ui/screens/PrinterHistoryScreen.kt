@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +43,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -51,8 +58,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.PrintJobRecord
+import com.example.data.PrintJobSource
 import com.example.data.PrintJobStatus
 import com.example.model.UsbPrinterStatus
+import com.example.network.AlwaysReadyStatus
+import com.example.ui.components.AlwaysReadyServerCard
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CobaltAccent
@@ -70,10 +80,20 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class HistoryFilter(val label: String) {
+    ALL("All Jobs"),
+    BACKGROUND_IPP("Background IPP"),
+    LOCAL("Manual")
+}
+
 @Composable
 fun PrinterHistoryScreen(
     usbStatus: UsbPrinterStatus,
     history: List<PrintJobRecord>,
+    alwaysReadyEnabled: Boolean = false,
+    alwaysReadyStatus: AlwaysReadyStatus = AlwaysReadyStatus(),
+    onSetAlwaysReadyEnabled: (Boolean) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     onRefreshUsb: () -> Unit,
     onRequestPermission: () -> Unit,
     onSoftReset: () -> Unit,
@@ -83,6 +103,19 @@ fun PrinterHistoryScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var activeFilter by rememberSaveable { mutableStateOf(HistoryFilter.ALL) }
+
+    val filteredHistory = remember(history, activeFilter) {
+        when (activeFilter) {
+            HistoryFilter.ALL -> history
+            HistoryFilter.BACKGROUND_IPP -> history.filter {
+                it.sourceOrigin == PrintJobSource.NETWORK_IPP.name
+            }
+            HistoryFilter.LOCAL -> history.filter {
+                it.sourceOrigin != PrintJobSource.NETWORK_IPP.name
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -91,6 +124,15 @@ fun PrinterHistoryScreen(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            AlwaysReadyServerCard(
+                enabled = alwaysReadyEnabled,
+                serverStatus = alwaysReadyStatus,
+                onSetEnabled = onSetAlwaysReadyEnabled,
+                onShowMessage = onShowMessage
+            )
+        }
+
         item {
             UsbDiagnosticsCard(
                 usbStatus = usbStatus,
@@ -109,44 +151,79 @@ fun PrinterHistoryScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = null,
-                        tint = InkBlack,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Print Job History (${history.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = InkBlack
-                    )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = InkBlack,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Print Job History (${filteredHistory.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkBlack
+                        )
+                    }
+
+                    if (history.isNotEmpty()) {
+                        TextButton(
+                            onClick = onClearHistory,
+                            modifier = Modifier.testTag("clear_history_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_clear_history),
+                                color = CrimsonError,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                 }
 
-                if (history.isNotEmpty()) {
-                    TextButton(
-                        onClick = onClearHistory,
-                        modifier = Modifier.testTag("clear_history_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_clear_history),
-                            color = CrimsonError,
-                            style = MaterialTheme.typography.labelMedium
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HistoryFilter.entries.forEach { filter ->
+                        val selected = activeFilter == filter
+                        FilterChip(
+                            selected = selected,
+                            onClick = { activeFilter = filter },
+                            label = {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CobaltSoft,
+                                selectedLabelColor = CobaltAccent
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = HairlineStone,
+                                selectedBorderColor = CobaltAccent
+                            ),
+                            modifier = Modifier.testTag("history_filter_${filter.name.lowercase()}")
                         )
                     }
                 }
             }
         }
 
-        if (history.isEmpty()) {
+        if (filteredHistory.isEmpty()) {
             item {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -168,13 +245,21 @@ fun PrinterHistoryScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = stringResource(R.string.empty_history_title),
+                            text = if (activeFilter == HistoryFilter.BACKGROUND_IPP) {
+                                "No Background IPP Jobs Yet"
+                            } else {
+                                stringResource(R.string.empty_history_title)
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             color = InkBlack
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.empty_history_subtitle),
+                            text = if (activeFilter == HistoryFilter.BACKGROUND_IPP) {
+                                "Jobs sent from other phones, laptops, or AirPrint devices over Wi-Fi will appear here."
+                            } else {
+                                stringResource(R.string.empty_history_subtitle)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = GraphiteMuted,
                             textAlign = TextAlign.Center
@@ -183,7 +268,7 @@ fun PrinterHistoryScreen(
                 }
             }
         } else {
-            items(history, key = { it.id }) { record ->
+            items(filteredHistory, key = { it.id }) { record ->
                 PrintHistoryCard(
                     record = record,
                     onDelete = { onDeleteJob(record.id) }
@@ -436,14 +521,19 @@ private fun PrintHistoryCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val isNetworkIpp = record.sourceOrigin == PrintJobSource.NETWORK_IPP.name
                     Surface(
-                        color = CobaltSoft,
+                        color = if (isNetworkIpp) EmeraldSoft else CobaltSoft,
                         shape = RoundedCornerShape(5.dp)
                     ) {
                         Text(
-                            text = record.documentType.uppercase(),
+                            text = if (isNetworkIpp) {
+                                "IPP"
+                            } else {
+                                record.documentType.uppercase()
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = CobaltAccent,
+                            color = if (isNetworkIpp) EmeraldReady else CobaltAccent,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
@@ -465,8 +555,9 @@ private fun PrintHistoryCard(
                     color = GraphiteMuted
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                val clientSuffix = if (!record.clientIp.isNullOrBlank()) " • from ${record.clientIp}" else ""
                 Text(
-                    text = "$dateStr • $kbText • ${record.durationMs}ms",
+                    text = "$dateStr • $kbText • ${record.durationMs}ms$clientSuffix",
                     style = MaterialTheme.typography.labelSmall,
                     color = GraphiteMuted
                 )
