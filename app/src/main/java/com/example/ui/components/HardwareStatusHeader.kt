@@ -153,9 +153,9 @@ fun HardwareStatusHeader(
                         color = InkBlack
                     )
                     val subtitle = when (usbStatus) {
-                        is UsbPrinterStatus.Connected -> "USB ${usbStatus.details.vidPidHex}"
-                        is UsbPrinterStatus.PermissionRequired -> "USB ${usbStatus.details.vidPidHex}"
-                        else -> "Samsung SCX-3200 Driver"
+                        is UsbPrinterStatus.Connected -> "USB ${usbStatus.details.vidPidHex} · v2.0"
+                        is UsbPrinterStatus.PermissionRequired -> "USB ${usbStatus.details.vidPidHex} · v2.0"
+                        else -> "Samsung SCX-3200 Driver · v2.0"
                     }
                     Text(
                         text = subtitle,

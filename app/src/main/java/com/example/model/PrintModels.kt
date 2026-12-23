@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 enum class DocumentType(val displayLabel: String) {
     PHOTO("Photo"),
     PDF("PDF"),
+    DOC("Docs"),
     TEST_PAGE("Test Page")
 }
 
@@ -44,10 +45,10 @@ sealed interface DocumentSource {
     data class PdfDocumentSource(
         override val uri: Uri,
         override val displayName: String,
-        override val totalPages: Int
-    ) : DocumentSource {
-        override val documentType: DocumentType = DocumentType.PDF
-    }
+        override val totalPages: Int,
+        override val documentType: DocumentType = DocumentType.PDF,
+        val cachedPdfPath: String? = null
+    ) : DocumentSource
 }
 
 enum class DitherMode(val label: String, val subtitle: String) {
@@ -377,8 +378,7 @@ enum class PrintQuality(
     val economode: Boolean
 ) {
     DRAFT_TONER_SAVE("Toner Save", 600, 600, true),
-    STANDARD_600("600 DPI", 600, 600, false),
-    FINE_1200("1200×600", 1200, 600, false);
+    STANDARD_600("600 DPI", 600, 600, false);
 
     val dpi: Int get() = xDpi
 }

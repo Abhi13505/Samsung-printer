@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.document.MonochromeProcessor
+import com.example.document.OfficeDocumentConverter
 import com.example.model.ImagesPerPage
 import com.example.model.PageRangeMode
 import com.example.model.PageRangeParser
@@ -19,6 +21,7 @@ import com.example.printer.SplQpdlEncoder
 import com.example.printer.UsbPrinterManager
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -180,13 +183,59 @@ class PrintPipelineUnitTest {
         assertEquals("\u001B%-12345X", footer.copyOfRange(1, footer.size).toString(Charsets.US_ASCII))
 
         assertEquals(0, PaperSize.A4.pixelWidth(600) % 32)
-        assertEquals(0, PaperSize.LETTER.pixelWidth(1200) % 32)
+        assertEquals(0, PaperSize.LETTER.pixelWidth(600) % 32)
         assertEquals(0, PaperSize.LETTER.splPaperCode)
         assertEquals(1, PaperSize.LEGAL.splPaperCode)
         assertEquals(2, PaperSize.A4.splPaperCode)
         assertEquals(16, PaperSize.A5.splPaperCode)
-        assertEquals(1200, PrintQuality.FINE_1200.xDpi)
-        assertEquals(600, PrintQuality.FINE_1200.yDpi)
+        // V2: SCX-3200 hardware engine is native 600x600 DPI; unsupported 1200 DPI removed
+        assertEquals(listOf(PrintQuality.DRAFT_TONER_SAVE, PrintQuality.STANDARD_600), PrintQuality.entries)
+        assertTrue(PrintQuality.entries.all { it.xDpi == 600 && it.yDpi == 600 })
+    }
+
+    @Test
+    fun `landscape resolution and physical portrait dimensions stay short-edge-first`() {
+        assertFalse(MonochromeProcessor.resolveIsLandscape(PrintOrientation.PORTRAIT, contentAspectIsLandscape = true))
+        assertTrue(MonochromeProcessor.resolveIsLandscape(PrintOrientation.LANDSCAPE, contentAspectIsLandscape = false))
+        assertTrue(MonochromeProcessor.resolveIsLandscape(PrintOrientation.AUTO, contentAspectIsLandscape = true))
+        assertFalse(MonochromeProcessor.resolveIsLandscape(PrintOrientation.AUTO, contentAspectIsLandscape = false))
+
+        val (w, h) = MonochromeProcessor.resolvePhysicalPrinterDimensions(PaperSize.A4, xDpi = 600, yDpi = 600)
+        assertTrue("Physical SCX-3200 raster must stay portrait (short-edge-first): ${w}x${h}", h > w)
+        assertEquals(PaperSize.A4.pixelWidth(600), w)
+        assertEquals(PaperSize.A4.pixelHeight(600), h)
+    }
+
+    @Test
+    fun `office document converter detects formats and extracts rtf text and plain text blocks`() {
+        assertTrue(OfficeDocumentConverter.isSupportedDoc(null, "Report.DOCX"))
+        assertTrue(OfficeDocumentConverter.isSupportedDoc("application/msword", "legacy.bin"))
+        assertTrue(OfficeDocumentConverter.isSupportedDoc("text/plain", "notes"))
+        assertTrue(OfficeDocumentConverter.isSupportedDoc("text/csv", "sheet.csv"))
+        assertFalse(OfficeDocumentConverter.isSupportedDoc("application/pdf", "file.pdf"))
+
+        assertEquals(
+            OfficeDocumentConverter.DocFormat.DOCX,
+            OfficeDocumentConverter.detectFormat(null, "renamed.doc", byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 0x03, 0x04))
+        )
+        assertEquals(
+            OfficeDocumentConverter.DocFormat.RTF,
+            OfficeDocumentConverter.detectFormat(null, "memo.rtf", "{\\rtf1".toByteArray())
+        )
+        assertEquals(
+            OfficeDocumentConverter.DocFormat.PLAIN_TEXT,
+            OfficeDocumentConverter.detectFormat("text/plain", "readme.txt", "Hello".toByteArray())
+        )
+
+        val rtfSample = """{\rtf1\ansi{\fonttbl{\f0 Arial;}}Hello \b World\b0\par Second line!}"""
+        val extracted = OfficeDocumentConverter.extractRtfText(rtfSample)
+        assertEquals("Hello World\nSecond line!", extracted)
+
+        val plainBlocks = OfficeDocumentConverter.parsePlainTextToBlocks("Row 1,Val\nRow 2,Val", monospace = true)
+        assertEquals(2, plainBlocks.size)
+        val firstPara = plainBlocks[0] as OfficeDocumentConverter.DocBlock.Paragraph
+        assertTrue(firstPara.monospace)
+        assertEquals("Row 1,Val", firstPara.runs.single().text)
     }
 
     @Test

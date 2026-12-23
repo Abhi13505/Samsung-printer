@@ -323,27 +323,36 @@ object SplQpdlEncoder {
         xDpi: Int,
         yDpi: Int,
         paperSize: PaperSize,
-        deviceDetails: UsbDeviceDetails?
+        deviceDetails: UsbDeviceDetails?,
+        rotateLandscapeToPortrait: Boolean = false
     ) {
         bandBitmap.eraseColor(Color.WHITE)
         val canvas = Canvas(bandBitmap)
         val aspectAdjustX = xDpi.toFloat() / yDpi.toFloat().coerceAtLeast(1f)
-        val logicalW = pageW / aspectAdjustX
+        val logicalW = if (rotateLandscapeToPortrait) pageH.toFloat() else pageW / aspectAdjustX
+        val logicalH = if (rotateLandscapeToPortrait) pageW.toFloat() else pageH.toFloat()
 
         canvas.save()
-        canvas.translate(0f, -bandY.toFloat())
-        canvas.scale(aspectAdjustX, 1f)
+        if (rotateLandscapeToPortrait) {
+            canvas.translate(0f, -bandY.toFloat())
+            canvas.translate(pageW.toFloat(), 0f)
+            canvas.rotate(90f)
+        } else {
+            canvas.translate(0f, -bandY.toFloat())
+            canvas.scale(aspectAdjustX, 1f)
+        }
 
-        val margin = logicalW * 0.065f
+        val refDim = minOf(logicalW, logicalH)
+        val margin = refDim * 0.065f
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 3f * (logicalW / 1240f)
+            strokeWidth = 3f * (refDim / 1240f)
         }
         val thinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 1.5f * (logicalW / 1240f)
+            strokeWidth = 1.5f * (refDim / 1240f)
         }
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
@@ -351,57 +360,58 @@ object SplQpdlEncoder {
         }
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = logicalW * 0.042f
+            textSize = refDim * 0.042f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = logicalW * 0.022f
+            textSize = refDim * 0.022f
             typeface = Typeface.MONOSPACE
         }
         val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.DKGRAY
-            textSize = logicalW * 0.017f
+            textSize = refDim * 0.017f
             typeface = Typeface.MONOSPACE
         }
 
-        canvas.drawRect(margin, margin, logicalW - margin, pageH - margin, linePaint)
-        val markLen = logicalW * 0.025f
+        canvas.drawRect(margin, margin, logicalW - margin, logicalH - margin, linePaint)
+        val markLen = refDim * 0.025f
         canvas.drawLine(margin - markLen, margin, margin, margin, thinPaint)
         canvas.drawLine(margin, margin - markLen, margin, margin, thinPaint)
         canvas.drawLine(logicalW - margin, margin, logicalW - margin + markLen, margin, thinPaint)
         canvas.drawLine(logicalW - margin, margin - markLen, logicalW - margin, margin, thinPaint)
 
-        var y = margin + logicalW * 0.07f
-        canvas.drawText("SCX-3200 USB DIAGNOSTIC SHEET", margin + logicalW * 0.02f, y, titlePaint)
-        y += logicalW * 0.032f
-        canvas.drawLine(margin + logicalW * 0.02f, y, logicalW - margin - logicalW * 0.02f, y, thinPaint)
-        y += logicalW * 0.045f
+        var y = margin + refDim * 0.07f
+        canvas.drawText("SCX-3200 USB DIAGNOSTIC SHEET", margin + refDim * 0.02f, y, titlePaint)
+        y += refDim * 0.032f
+        canvas.drawLine(margin + refDim * 0.02f, y, logicalW - margin - refDim * 0.02f, y, thinPaint)
+        y += refDim * 0.045f
 
         val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        val orientLabel = if (rotateLandscapeToPortrait || logicalW > logicalH) "Landscape" else "Portrait"
         val lines = listOf(
             "MODEL      : ${deviceDetails?.productName ?: "Samsung SCX-3200 Series"}",
             "USB ID     : ${deviceDetails?.vidPidHex ?: "04E8:3441"}",
             "PROTOCOL   : Samsung SPL / QPDL (Algo 0x11)",
             "RESOLUTION : ${xDpi}x${yDpi} DPI",
-            "PAPER SIZE : ${paperSize.label} (${paperSize.widthMm.toInt()} x ${paperSize.heightMm.toInt()} mm)",
+            "PAPER SIZE : ${paperSize.label} (${paperSize.widthMm.toInt()} x ${paperSize.heightMm.toInt()} mm) · $orientLabel",
             "TIMESTAMP  : $timestamp",
             "IEEE 1284  : ${deviceDetails?.ieee1284Id?.take(64) ?: "MFG:Samsung;CMD:SPL;MDL:SCX-3200;"}"
         )
         for (line in lines) {
-            canvas.drawText(line, margin + logicalW * 0.02f, y, bodyPaint)
-            y += logicalW * 0.034f
+            canvas.drawText(line, margin + refDim * 0.02f, y, bodyPaint)
+            y += refDim * 0.034f
         }
 
-        y += logicalW * 0.03f
-        canvas.drawText("TONER DENSITY & HALFTONE STEP WEDGE", margin + logicalW * 0.02f, y, smallPaint)
-        y += logicalW * 0.02f
+        y += refDim * 0.03f
+        canvas.drawText("TONER DENSITY & HALFTONE STEP WEDGE", margin + refDim * 0.02f, y, smallPaint)
+        y += refDim * 0.02f
 
-        val wedgeLeft = margin + logicalW * 0.02f
-        val wedgeWidth = logicalW - 2 * margin - logicalW * 0.04f
+        val wedgeLeft = margin + refDim * 0.02f
+        val wedgeWidth = logicalW - 2 * margin - refDim * 0.04f
         val stepCount = 10
         val stepW = wedgeWidth / stepCount
-        val stepH = logicalW * 0.055f
+        val stepH = refDim * 0.055f
         for (i in 0 until stepCount) {
             val gray = 255 - (i * 255 / (stepCount - 1))
             fillPaint.color = Color.rgb(gray, gray, gray)
@@ -422,22 +432,22 @@ object SplQpdlEncoder {
         }
         fillPaint.color = Color.BLACK
 
-        y += stepH + logicalW * 0.055f
+        y += stepH + refDim * 0.055f
         canvas.drawText("LINE WEIGHT & REGISTRATION TARGETS", wedgeLeft, y, smallPaint)
-        y += logicalW * 0.025f
+        y += refDim * 0.025f
 
-        val baseStroke = (logicalW / 1240f).coerceAtLeast(1f)
+        val baseStroke = (refDim / 1240f).coerceAtLeast(1f)
         for (i in 1..6) {
             thinPaint.strokeWidth = i * baseStroke
-            val lineY = y + i * logicalW * 0.022f
+            val lineY = y + i * refDim * 0.022f
             canvas.drawLine(wedgeLeft, lineY, wedgeLeft + wedgeWidth * 0.65f, lineY, thinPaint)
             canvas.drawText("${i}px", wedgeLeft + wedgeWidth * 0.68f, lineY + 6f, smallPaint)
         }
 
         thinPaint.strokeWidth = 2f * baseStroke
-        val cx = logicalW - margin - logicalW * 0.14f
-        val cy = pageH - margin - logicalW * 0.14f
-        val r = logicalW * 0.07f
+        val cx = logicalW - margin - refDim * 0.14f
+        val cy = logicalH - margin - refDim * 0.14f
+        val r = refDim * 0.07f
         canvas.drawCircle(cx, cy, r, thinPaint)
         canvas.drawCircle(cx, cy, r * 0.5f, thinPaint)
         canvas.drawLine(cx - r * 1.25f, cy, cx + r * 1.25f, cy, thinPaint)
@@ -445,11 +455,11 @@ object SplQpdlEncoder {
 
         val footerRect = RectF(
             wedgeLeft,
-            pageH - margin - logicalW * 0.06f,
-            logicalW - margin - logicalW * 0.30f,
-            pageH - margin - logicalW * 0.02f
+            logicalH - margin - refDim * 0.06f,
+            logicalW - margin - refDim * 0.30f,
+            logicalH - margin - refDim * 0.02f
         )
-        canvas.drawText("Samsung Printer — USB OTG Direct Laser Driver", footerRect.left, footerRect.top, smallPaint)
+        canvas.drawText("Samsung Printer v2.0 — USB OTG Direct Laser Driver", footerRect.left, footerRect.top, smallPaint)
         canvas.restore()
     }
 
@@ -459,9 +469,14 @@ object SplQpdlEncoder {
     fun createDiagnosticTestPageBitmap(
         paperSize: PaperSize,
         deviceDetails: UsbDeviceDetails?,
-        previewScaleWidth: Int = 1240
+        previewScaleWidth: Int = 1240,
+        isLandscape: Boolean = false
     ): Bitmap {
-        val aspect = paperSize.heightMm / paperSize.widthMm
+        val aspect = if (isLandscape) {
+            paperSize.widthMm / paperSize.heightMm
+        } else {
+            paperSize.heightMm / paperSize.widthMm
+        }
         val width = previewScaleWidth
         val height = (width * aspect).toInt()
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -473,7 +488,8 @@ object SplQpdlEncoder {
             xDpi = 600,
             yDpi = 600,
             paperSize = paperSize,
-            deviceDetails = deviceDetails
+            deviceDetails = deviceDetails,
+            rotateLandscapeToPortrait = false
         )
         return bitmap
     }

@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.document.OfficeDocumentConverter
 import com.example.network.PrinterReadyService
 import com.example.ui.components.HardwareStatusHeader
 import com.example.ui.screens.PrintStudioScreen
@@ -189,6 +190,16 @@ private fun ScxPrintRoot(
         }
     }
 
+    // Zero-permission Storage Access Framework Docs Picker (.docx, .doc, .rtf, .txt, .md, .csv)
+    val docsPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val mime = viewModel.getApplication<android.app.Application>().contentResolver.getType(uri)
+            viewModel.loadUri(uri, mime)
+        }
+    }
+
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
         if (msg != null) {
@@ -213,6 +224,9 @@ private fun ScxPrintRoot(
     }
     val onPickPdf = {
         pdfPickerLauncher.launch(arrayOf("application/pdf"))
+    }
+    val onPickDocs = {
+        docsPickerLauncher.launch(OfficeDocumentConverter.SUPPORTED_MIME_TYPES)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -351,6 +365,7 @@ private fun ScxPrintRoot(
                                     onPickPhoto = onPickPhoto,
                                     onAddMorePhotos = onAddMorePhotos,
                                     onPickPdf = onPickPdf,
+                                    onPickDocs = onPickDocs,
                                     onClearDocument = viewModel::clearDocument,
                                     onPageChange = viewModel::setCurrentPage,
                                     onUpdateAdjustments = viewModel::updateAdjustments,

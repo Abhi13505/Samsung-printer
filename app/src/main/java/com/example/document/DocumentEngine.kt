@@ -77,7 +77,9 @@ object DocumentEngine {
 
     /**
      * Renders a single horizontal band [bandY, bandY + bandBitmap.height) of an open PdfRenderer.Page.
-     * Supports anisotropic DPI (e.g. 1200x600) without full-page bitmap allocation.
+     * When [rotateLandscapeToPortrait] is true, [pageW]x[pageH] must be the portrait physical
+     * printer dimensions and the PDF page is rotated 90° clockwise across the sheet so sheet-fed
+     * laser printers (which always feed short-edge-first) produce true landscape output.
      */
     fun renderPdfPageBand(
         page: PdfRenderer.Page,
@@ -86,23 +88,42 @@ object DocumentEngine {
         pageH: Int,
         bandY: Int,
         xDpi: Int,
-        yDpi: Int
+        yDpi: Int,
+        rotateLandscapeToPortrait: Boolean = false
     ) {
         bandBitmap.eraseColor(Color.WHITE)
-        val aspectAdjustX = xDpi.toFloat() / yDpi.toFloat().coerceAtLeast(1f)
-        val logicalPageW = pageW / aspectAdjustX
-        val scale = min(
-            logicalPageW / page.width.toFloat().coerceAtLeast(1f),
-            pageH.toFloat() / page.height.toFloat().coerceAtLeast(1f)
-        )
-        val dstW = page.width * scale * aspectAdjustX
-        val dstH = page.height * scale
-        val offsetX = (pageW - dstW) / 2f
-        val offsetY = (pageH - dstH) / 2f
-
-        val matrix = Matrix().apply {
-            postScale(scale * aspectAdjustX, scale)
-            postTranslate(offsetX, offsetY - bandY.toFloat())
+        val matrix = if (rotateLandscapeToPortrait) {
+            // Map PDF page into landscape box (pageH wide x pageW tall), then rotate 90° CW
+            // so (0, 0) -> (pageW, 0) and (pageH, pageW) -> (0, pageH) on the portrait sheet.
+            val scale = min(
+                pageH.toFloat() / page.width.toFloat().coerceAtLeast(1f),
+                pageW.toFloat() / page.height.toFloat().coerceAtLeast(1f)
+            )
+            val dstW = page.width * scale
+            val dstH = page.height * scale
+            val offsetX = (pageH - dstW) / 2f
+            val offsetY = (pageW - dstH) / 2f
+            Matrix().apply {
+                postScale(scale, scale)
+                postTranslate(offsetX, offsetY)
+                postRotate(90f)
+                postTranslate(pageW.toFloat(), -bandY.toFloat())
+            }
+        } else {
+            val aspectAdjustX = xDpi.toFloat() / yDpi.toFloat().coerceAtLeast(1f)
+            val logicalPageW = pageW / aspectAdjustX
+            val scale = min(
+                logicalPageW / page.width.toFloat().coerceAtLeast(1f),
+                pageH.toFloat() / page.height.toFloat().coerceAtLeast(1f)
+            )
+            val dstW = page.width * scale * aspectAdjustX
+            val dstH = page.height * scale
+            val offsetX = (pageW - dstW) / 2f
+            val offsetY = (pageH - dstH) / 2f
+            Matrix().apply {
+                postScale(scale * aspectAdjustX, scale)
+                postTranslate(offsetX, offsetY - bandY.toFloat())
+            }
         }
         page.render(bandBitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
     }

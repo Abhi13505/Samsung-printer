@@ -92,7 +92,6 @@ class ScxPrintService : PrintService() {
             val paperSize = mapMediaSize(attrs.mediaSize)
             val hDpi = attrs.resolution?.horizontalDpi ?: 600
             val quality = when {
-                hDpi >= 1200 -> PrintQuality.FINE_1200
                 hDpi <= 300 -> PrintQuality.DRAFT_TONER_SAVE
                 else -> PrintQuality.STANDARD_600
             }
@@ -146,12 +145,14 @@ class ScxPrintService : PrintService() {
                             yield(pjlHeader)
                             for (pageIdx in 0 until totalPages) {
                                 renderer.openPage(pageIdx).use { page ->
-                                    val (pageW, pageH) = MonochromeProcessor.resolvePageDimensions(
-                                        paperSize = paperSize,
+                                    val rotateToPortrait = MonochromeProcessor.resolveIsLandscape(
                                         orientation = orientation,
-                                        xDpi = xDpi,
-                                        yDpi = yDpi,
                                         contentAspectIsLandscape = page.width > page.height
+                                    )
+                                    val (pageW, pageH) = MonochromeProcessor.resolvePhysicalPrinterDimensions(
+                                        paperSize = paperSize,
+                                        xDpi = xDpi,
+                                        yDpi = yDpi
                                     )
                                     val bandBitmap = Bitmap.createBitmap(
                                         pageW,
@@ -177,7 +178,8 @@ class ScxPrintService : PrintService() {
                                                 pageH = pageH,
                                                 bandY = y,
                                                 xDpi = xDpi,
-                                                yDpi = yDpi
+                                                yDpi = yDpi,
+                                                rotateLandscapeToPortrait = rotateToPortrait
                                             )
                                             val packed = ditherer.ditherBand(bandBitmap, bandH, y)
                                             val widthBytes = (pageW + 7) / 8
@@ -338,7 +340,6 @@ class ScxPrintService : PrintService() {
                 .addMediaSize(PrintAttributes.MediaSize.ISO_A5, false)
                 .addResolution(PrintAttributes.Resolution("scx_300", "300 DPI Toner Save", 300, 300), false)
                 .addResolution(PrintAttributes.Resolution("scx_600", "600 DPI Standard", 600, 600), true)
-                .addResolution(PrintAttributes.Resolution("scx_1200", "1200x600 DPI Fine", 1200, 600), false)
                 .setColorModes(
                     PrintAttributes.COLOR_MODE_MONOCHROME,
                     PrintAttributes.COLOR_MODE_MONOCHROME

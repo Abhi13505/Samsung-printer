@@ -12,6 +12,7 @@ import com.example.data.PrintJobStatus
 import com.example.data.PrinterPreferencesRepository
 import com.example.document.DocumentEngine
 import com.example.document.MonochromeProcessor
+import com.example.document.OfficeDocumentConverter
 import com.example.model.DitherMode
 import com.example.model.DocumentSource
 import com.example.model.DocumentType
@@ -281,8 +282,47 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                     regeneratePreview()
                 }
 
+                OfficeDocumentConverter.isSupportedDoc(resolvedMime, name) -> {
+                    postMessage("Converting document…")
+                    val converted = OfficeDocumentConverter.convertToPdf(
+                        context = appContext,
+                        uri = uri,
+                        fileName = name,
+                        mimeType = resolvedMime
+                    )
+                    converted.fold(
+                        onSuccess = { result ->
+                            val pdfUri = Uri.fromFile(result.pdfFile)
+                            val doc = DocumentSource.PdfDocumentSource(
+                                uri = pdfUri,
+                                displayName = name,
+                                totalPages = result.pageCount,
+                                documentType = DocumentType.DOC,
+                                cachedPdfPath = result.pdfFile.absolutePath
+                            )
+                            _uiState.update {
+                                it.copy(
+                                    document = doc,
+                                    currentPageIndex = 0,
+                                    isTestPageSelected = false,
+                                    adjustments = ImageAdjustmentState(ditherMode = DitherMode.THRESHOLD_DOCUMENT),
+                                    settings = it.settings.copy(
+                                        pageRangeMode = PageRangeMode.ALL,
+                                        customPageRange = if (result.pageCount > 1) "1-${result.pageCount}" else "1"
+                                    ),
+                                    progress = PrintProgressState()
+                                )
+                            }
+                            regeneratePreview()
+                        },
+                        onFailure = { err ->
+                            postMessage(err.message ?: "Could not convert document file")
+                        }
+                    )
+                }
+
                 else -> {
-                    postMessage("Unsupported file type. Select a photo or PDF.")
+                    postMessage("Unsupported file type. Select a photo, PDF, or Docs file.")
                 }
             }
         }
@@ -430,7 +470,7 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
         val state = _uiState.value
         if (state.progress.isActive) return
         if (state.document == null && !state.isTestPageSelected) {
-            postMessage("Select a photo or PDF document first")
+            postMessage("Select a photo, PDF, or Docs file first")
             return
         }
 
@@ -490,12 +530,14 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                     when {
                         state.isTestPageSelected -> {
                             val details = (usbStatus.value as? UsbPrinterStatus.Connected)?.details
-                            val (pageW, pageH) = MonochromeProcessor.resolvePageDimensions(
-                                paperSize = settings.paperSize,
+                            val rotateToPortrait = MonochromeProcessor.resolveIsLandscape(
                                 orientation = settings.orientation,
-                                xDpi = xDpi,
-                                yDpi = yDpi,
                                 contentAspectIsLandscape = false
+                            )
+                            val (pageW, pageH) = MonochromeProcessor.resolvePhysicalPrinterDimensions(
+                                paperSize = settings.paperSize,
+                                xDpi = xDpi,
+                                yDpi = yDpi
                             )
                             val bandBitmap = Bitmap.createBitmap(
                                 pageW,
@@ -522,7 +564,8 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                                         xDpi = xDpi,
                                         yDpi = yDpi,
                                         paperSize = settings.paperSize,
-                                        deviceDetails = details
+                                        deviceDetails = details,
+                                        rotateLandscapeToPortrait = rotateToPortrait
                                     )
                                     val packed = ditherer.ditherBand(bandBitmap, bandH, y)
                                     val widthBytes = (pageW + 7) / 8
@@ -554,9 +597,8 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                             val doc = state.document
                             val layout = settings.photoLayout
                             val firstPlan = computePlanForPhotos(doc.photos, adjustments, settings)
-                            val (pageW, pageH) = MonochromeProcessor.resolvePageDimensionsForOrientation(
+                            val (pageW, pageH) = MonochromeProcessor.resolvePhysicalPrinterDimensions(
                                 paperSize = settings.paperSize,
-                                sheetIsLandscape = firstPlan.sheetIsLandscape,
                                 xDpi = xDpi,
                                 yDpi = yDpi
                             )
@@ -599,7 +641,8 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                                                 pageH = pageH,
                                                 bandY = y,
                                                 scaleMode = settings.scaleMode,
-                                                layout = layout
+                                                layout = layout,
+                                                rotateLandscapeToPortrait = firstPlan.sheetIsLandscape
                                             )
                                             val packed = ditherer.ditherBand(bandBitmap, bandH, y)
                                             val widthBytes = (pageW + 7) / 8
@@ -642,12 +685,14 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                                 android.graphics.pdf.PdfRenderer(descriptor).use { renderer ->
                                     for ((stepIdx, pageIdx) in pageIndices.withIndex()) {
                                         renderer.openPage(pageIdx).use { page ->
-                                            val (pageW, pageH) = MonochromeProcessor.resolvePageDimensions(
-                                                paperSize = settings.paperSize,
+                                            val rotateToPortrait = MonochromeProcessor.resolveIsLandscape(
                                                 orientation = settings.orientation,
-                                                xDpi = xDpi,
-                                                yDpi = yDpi,
                                                 contentAspectIsLandscape = page.width > page.height
+                                            )
+                                            val (pageW, pageH) = MonochromeProcessor.resolvePhysicalPrinterDimensions(
+                                                paperSize = settings.paperSize,
+                                                xDpi = xDpi,
+                                                yDpi = yDpi
                                             )
                                             val bandBitmap = Bitmap.createBitmap(
                                                 pageW,
@@ -673,7 +718,8 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                                                         pageH = pageH,
                                                         bandY = y,
                                                         xDpi = xDpi,
-                                                        yDpi = yDpi
+                                                        yDpi = yDpi,
+                                                        rotateLandscapeToPortrait = rotateToPortrait
                                                     )
                                                     val packed = ditherer.ditherBand(bandBitmap, bandH, y)
                                                     val widthBytes = (pageW + 7) / 8
@@ -920,7 +966,8 @@ class PrintStudioViewModel(application: Application) : AndroidViewModel(applicat
                         SplQpdlEncoder.createDiagnosticTestPageBitmap(
                             paperSize = state.settings.paperSize,
                             deviceDetails = details,
-                            previewScaleWidth = previewW
+                            previewScaleWidth = previewW,
+                            isLandscape = (state.settings.orientation == PrintOrientation.LANDSCAPE)
                         )
                     }
                     state.document is DocumentSource.ImageDocument -> {

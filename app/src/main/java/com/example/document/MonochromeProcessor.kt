@@ -336,6 +336,17 @@ object MonochromeProcessor {
         return rotated
     }
 
+    fun resolveIsLandscape(
+        orientation: PrintOrientation,
+        contentAspectIsLandscape: Boolean
+    ): Boolean {
+        return when (orientation) {
+            PrintOrientation.PORTRAIT -> false
+            PrintOrientation.LANDSCAPE -> true
+            PrintOrientation.AUTO -> contentAspectIsLandscape
+        }
+    }
+
     fun resolvePageDimensions(
         paperSize: PaperSize,
         orientation: PrintOrientation,
@@ -343,12 +354,21 @@ object MonochromeProcessor {
         yDpi: Int,
         contentAspectIsLandscape: Boolean
     ): Pair<Int, Int> {
-        val isLandscape = when (orientation) {
-            PrintOrientation.PORTRAIT -> false
-            PrintOrientation.LANDSCAPE -> true
-            PrintOrientation.AUTO -> contentAspectIsLandscape
-        }
+        val isLandscape = resolveIsLandscape(orientation, contentAspectIsLandscape)
         return resolvePageDimensionsForOrientation(paperSize, isLandscape, xDpi, yDpi)
+    }
+
+    /**
+     * Always returns portrait physical dimensions for sheet-fed laser printers (like the SCX-3200),
+     * where paper always feeds short-edge-first and landscape pages must be rotated 90° clockwise
+     * onto the portrait raster drum.
+     */
+    fun resolvePhysicalPrinterDimensions(
+        paperSize: PaperSize,
+        xDpi: Int,
+        yDpi: Int
+    ): Pair<Int, Int> {
+        return paperSize.pixelWidth(xDpi).coerceAtLeast(64) to paperSize.pixelHeight(yDpi).coerceAtLeast(64)
     }
 
     fun resolvePageDimensionsForOrientation(
@@ -369,7 +389,9 @@ object MonochromeProcessor {
 
     /**
      * Draws one horizontal band [bandY, bandY + bandH) of a PhotoSheetPlan with one or more photos.
-     * Single source of truth shared between UI preview and physical 600/1200 DPI QPDL printing.
+     * Single source of truth shared between UI preview and physical 600 DPI QPDL printing.
+     * When [rotateLandscapeToPortrait] is true, [pageW]x[pageH] must be the portrait physical
+     * printer dimensions and the landscape [sheetPlan] is rotated 90° clockwise onto it.
      */
     fun drawPhotoSheetBand(
         photosForSheet: List<Bitmap>,
@@ -379,14 +401,21 @@ object MonochromeProcessor {
         pageH: Int,
         bandY: Int,
         scaleMode: ScaleMode,
-        layout: PhotoLayoutOptions
+        layout: PhotoLayoutOptions,
+        rotateLandscapeToPortrait: Boolean = false
     ) {
         bandBitmap.eraseColor(Color.WHITE)
         if (photosForSheet.isEmpty() || sheetPlan.cellsMm.isEmpty()) return
 
         val canvas = Canvas(bandBitmap)
-        val pxPerMmX = pageW.toFloat() / sheetPlan.sheetWidthMm
-        val pxPerMmY = pageH.toFloat() / sheetPlan.sheetHeightMm
+        val bandH = bandBitmap.height.toFloat()
+
+        // When rotating a landscape plan 90° clockwise onto a portrait physical sheet:
+        // landscape X maps along physical Y (0..pageH), landscape Y maps across physical X (pageW..0).
+        val logicalPageW = if (rotateLandscapeToPortrait) pageH.toFloat() else pageW.toFloat()
+        val logicalPageH = if (rotateLandscapeToPortrait) pageW.toFloat() else pageH.toFloat()
+        val pxPerMmX = logicalPageW / sheetPlan.sheetWidthMm
+        val pxPerMmY = logicalPageH / sheetPlan.sheetHeightMm
         val aspectAdjustX = pxPerMmX / pxPerMmY.coerceAtLeast(0.01f)
 
         val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -399,19 +428,30 @@ object MonochromeProcessor {
         val cutMarkLenX = 2.6f * pxPerMmX
         val cutMarkLenY = 2.6f * pxPerMmY
 
-        val bandH = bandBitmap.height.toFloat()
+        canvas.save()
+        if (rotateLandscapeToPortrait) {
+            canvas.translate(0f, -bandY.toFloat())
+            canvas.translate(pageW.toFloat(), 0f)
+            canvas.rotate(90f)
+        } else {
+            canvas.translate(0f, -bandY.toFloat())
+        }
 
         for ((slotIdx, cellMm) in sheetPlan.cellsMm.withIndex()) {
             val photo = photosForSheet.getOrNull(slotIdx) ?: continue
             val cellL = cellMm.leftMm * pxPerMmX
-            val cellT = cellMm.topMm * pxPerMmY - bandY
+            val cellT = cellMm.topMm * pxPerMmY
             val cellW = cellMm.widthMm * pxPerMmX
             val cellH = cellMm.heightMm * pxPerMmY
             val cellR = cellL + cellW
             val cellB = cellT + cellH
 
-            // Skip cells completely outside this horizontal band
-            if (cellB < -guideStrokePx || cellT > bandH + guideStrokePx) continue
+            // Skip cells completely outside this horizontal physical band
+            if (rotateLandscapeToPortrait) {
+                if (cellR < bandY - guideStrokePx || cellL > bandY + bandH + guideStrokePx) continue
+            } else {
+                if (cellB < bandY - guideStrokePx || cellT > bandY + bandH + guideStrokePx) continue
+            }
 
             val logicalCellW = cellW / aspectAdjustX
             val rotatePhoto90 = layout.autoRotateToCell &&
@@ -481,6 +521,7 @@ object MonochromeProcessor {
                 }
             }
         }
+        canvas.restore()
     }
 
     private fun drawPossiblyRotatedBitmap(
@@ -574,7 +615,7 @@ object MonochromeProcessor {
 
     /**
      * Stateful band-by-band 1bpp ditherer that reuses tiny row buffers (< 1 MB) across
-     * all 128-line bands of a page—eliminating OutOfMemoryError at 600 / 1200 DPI.
+     * all 128-line bands of a page—eliminating OutOfMemoryError at 600 DPI.
      */
     class StreamingBandDitherer(
         private val widthPx: Int,

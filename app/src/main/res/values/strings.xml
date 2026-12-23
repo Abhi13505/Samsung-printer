@@ -10,6 +10,7 @@
     <string name="usb_not_supported">USB Host mode unavailable on this device</string>
     <string name="action_pick_photo">Pick Photo</string>
     <string name="action_open_pdf">Open PDF</string>
+    <string name="action_open_docs">Open Docs</string>
     <string name="action_print_usb">Print via USB</string>
     <string name="action_cancel_job">Cancel Job</string>
     <string name="action_scan_usb">Scan USB</string>
@@ -19,7 +20,7 @@
     <string name="action_reset_adjustments">Reset</string>
     <string name="action_enable_print_service">System Print Settings</string>
     <string name="empty_canvas_title">Paper Canvas Ready</string>
-    <string name="empty_canvas_subtitle">Pick one or more photos, or open a PDF document to preview monochrome laser output before printing over USB OTG.</string>
+    <string name="empty_canvas_subtitle">Pick photos, open a PDF, or load a Word/Docs file (.docx, .doc, .rtf, .txt, .md, .csv) to preview monochrome laser output before printing over USB OTG.</string>
     <string name="empty_history_title">No Print Jobs Yet</string>
     <string name="empty_history_subtitle">Completed, cancelled, and diagnostic test page runs appear here with transfer metrics.</string>
     <string name="always_ready_title">Always ready to print</string>

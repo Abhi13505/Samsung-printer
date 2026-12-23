@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material3.Button
@@ -72,6 +74,7 @@ fun PaperCanvasPreview(
     onPickPhoto: () -> Unit,
     onAddMorePhotos: () -> Unit,
     onPickPdf: () -> Unit,
+    onPickDocs: () -> Unit,
     onClearDocument: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -84,7 +87,8 @@ fun PaperCanvasPreview(
         if (document == null && !isTestPageSelected) {
             EmptyPaperCanvas(
                 onPickPhoto = onPickPhoto,
-                onPickPdf = onPickPdf
+                onPickPdf = onPickPdf,
+                onPickDocs = onPickDocs
             )
         } else {
             val totalPages = if (isTestPageSelected) 1 else (document?.totalPages ?: 1)
@@ -205,13 +209,16 @@ fun PaperCanvasPreview(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Page Scrubber + Quick Switch Actions
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (totalPages > 1) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
                             IconButton(
                                 onClick = { onPageChange(currentPageIndex - 1) },
                                 enabled = currentPageIndex > 0,
@@ -246,13 +253,21 @@ fun PaperCanvasPreview(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (document is DocumentSource.ImageDocument) {
                             OutlinedButton(
                                 onClick = onAddMorePhotos,
                                 border = BorderStroke(1.dp, HairlineStone),
                                 shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.testTag("add_more_photos_button")
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("add_more_photos_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -260,14 +275,18 @@ fun PaperCanvasPreview(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Add", style = MaterialTheme.typography.labelMedium)
+                                Text("Add", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
                         OutlinedButton(
                             onClick = onPickPhoto,
                             border = BorderStroke(1.dp, HairlineStone),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.testTag("replace_photo_button")
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("replace_photo_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AddPhotoAlternate,
@@ -275,13 +294,17 @@ fun PaperCanvasPreview(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Photo", style = MaterialTheme.typography.labelMedium)
+                            Text("Photo", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = onPickPdf,
                             border = BorderStroke(1.dp, HairlineStone),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.testTag("replace_pdf_button")
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("replace_pdf_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PictureAsPdf,
@@ -289,7 +312,25 @@ fun PaperCanvasPreview(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("PDF", style = MaterialTheme.typography.labelMedium)
+                            Text("PDF", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onPickDocs,
+                            border = BorderStroke(1.dp, HairlineStone),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("replace_docs_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Docs", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                         }
                     }
                 }
@@ -301,7 +342,8 @@ fun PaperCanvasPreview(
 @Composable
 private fun EmptyPaperCanvas(
     onPickPhoto: () -> Unit,
-    onPickPdf: () -> Unit
+    onPickPdf: () -> Unit,
+    onPickDocs: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -346,7 +388,7 @@ private fun EmptyPaperCanvas(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
                 onClick = onPickPhoto,
@@ -355,6 +397,7 @@ private fun EmptyPaperCanvas(
                     contentColor = SheetWhite
                 ),
                 shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -365,7 +408,7 @@ private fun EmptyPaperCanvas(
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "Photo",
                     maxLines = 1,
@@ -377,6 +420,7 @@ private fun EmptyPaperCanvas(
                 onClick = onPickPdf,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(1.dp, HairlineStone),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
@@ -388,9 +432,34 @@ private fun EmptyPaperCanvas(
                     tint = InkBlack,
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "PDF",
+                    color = InkBlack,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            OutlinedButton(
+                onClick = onPickDocs,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, HairlineStone),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("pick_docs_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Description,
+                    contentDescription = null,
+                    tint = InkBlack,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "Docs",
                     color = InkBlack,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

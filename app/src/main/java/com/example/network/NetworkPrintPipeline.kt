@@ -266,12 +266,14 @@ class NetworkPrintPipeline(
                     yield(pjlHeader)
                     for (pageIdx in 0 until totalPages) {
                         renderer.openPage(pageIdx).use { page ->
-                            val (pageW, pageH) = MonochromeProcessor.resolvePageDimensions(
-                                paperSize = settings.paperSize,
+                            val rotateToPortrait = MonochromeProcessor.resolveIsLandscape(
                                 orientation = settings.orientation,
-                                xDpi = xDpi,
-                                yDpi = yDpi,
                                 contentAspectIsLandscape = page.width > page.height
+                            )
+                            val (pageW, pageH) = MonochromeProcessor.resolvePhysicalPrinterDimensions(
+                                paperSize = settings.paperSize,
+                                xDpi = xDpi,
+                                yDpi = yDpi
                             )
                             val bandBitmap = Bitmap.createBitmap(
                                 pageW,
@@ -297,7 +299,8 @@ class NetworkPrintPipeline(
                                         pageH = pageH,
                                         bandY = y,
                                         xDpi = xDpi,
-                                        yDpi = yDpi
+                                        yDpi = yDpi,
+                                        rotateLandscapeToPortrait = rotateToPortrait
                                     )
                                     val packed = ditherer.ditherBand(bandBitmap, bandH, y)
                                     val widthBytes = (pageW + 7) / 8
@@ -355,9 +358,8 @@ class NetworkPrintPipeline(
             )
             val xDpi = settings.quality.xDpi
             val yDpi = settings.quality.yDpi
-            val (pageW, pageH) = MonochromeProcessor.resolvePageDimensionsForOrientation(
+            val (pageW, pageH) = MonochromeProcessor.resolvePhysicalPrinterDimensions(
                 paperSize = settings.paperSize,
-                sheetIsLandscape = sheetPlan.sheetIsLandscape,
                 xDpi = xDpi,
                 yDpi = yDpi
             )
@@ -390,7 +392,8 @@ class NetworkPrintPipeline(
                             pageH = pageH,
                             bandY = y,
                             scaleMode = settings.scaleMode,
-                            layout = layout
+                            layout = layout,
+                            rotateLandscapeToPortrait = sheetPlan.sheetIsLandscape
                         )
                         val packed = ditherer.ditherBand(bandBitmap, bandH, y)
                         val widthBytes = (pageW + 7) / 8
@@ -490,12 +493,10 @@ class NetworkPrintPipeline(
                 maxBandHeight = SplQpdlEncoder.BAND_HEIGHT_LINES,
                 onPageStart = { _, header ->
                     currentPageChunks = mutableListOf()
-                    val dims = MonochromeProcessor.resolvePageDimensions(
+                    val dims = MonochromeProcessor.resolvePhysicalPrinterDimensions(
                         paperSize = settings.paperSize,
-                        orientation = settings.orientation,
                         xDpi = xDpi,
-                        yDpi = yDpi,
-                        contentAspectIsLandscape = header.widthPx > header.heightPx
+                        yDpi = yDpi
                     )
                     pageW = dims.first
                     pageH = dims.second

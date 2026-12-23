@@ -43,6 +43,7 @@ fun PrintStudioScreen(
     onPickPhoto: () -> Unit,
     onAddMorePhotos: () -> Unit,
     onPickPdf: () -> Unit,
+    onPickDocs: () -> Unit,
     onClearDocument: () -> Unit,
     onPageChange: (Int) -> Unit,
     onUpdateAdjustments: ((ImageAdjustmentState) -> ImageAdjustmentState) -> Unit,
@@ -125,6 +126,7 @@ fun PrintStudioScreen(
                         onPickPhoto = onPickPhoto,
                         onAddMorePhotos = onAddMorePhotos,
                         onPickPdf = onPickPdf,
+                        onPickDocs = onPickDocs,
                         onClearDocument = onClearDocument
                     )
                 }
@@ -183,6 +185,7 @@ fun PrintStudioScreen(
                         onPickPhoto = onPickPhoto,
                         onAddMorePhotos = onAddMorePhotos,
                         onPickPdf = onPickPdf,
+                        onPickDocs = onPickDocs,
                         onClearDocument = onClearDocument
                     )
 
